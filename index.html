@@ -1,167 +1,517 @@
-/**
- * ============================================================
- * メールチェック機能（Gemini版）
- * ------------------------------------------------------------
- * 【組み込み手順】
- * 1) この内容全体を、既存の Code.gs の末尾にコピー＆ペースト
- * 2) 既存の doPost(e) の中の switch(action) に、以下の1行を追加
- *      （// ── mail-check ── のようなコメントの下あたりでOK）
- *
- *      case 'mailCheck':   return handleMailCheck_(payload);
- *
- *    ※ 既存の makeRes / makeErr ヘルパーをそのまま使う実装にしてあるので、
- *      追加のラップ関数は不要です。
- *
- * 3) 「プロジェクトの設定」→「スクリプト プロパティ」に以下を追加
- *      キー:   GEMINI_API_KEY
- *      値:     発行したAPIキー
- *
- * 4) 「新しいデプロイ」で再デプロイ
- * ============================================================
- */
-
-function handleMailCheck_(payload) {
-  var mail = (payload && payload.mail) ? String(payload.mail) : '';
-  var wantTypo = !!(payload && payload.wantTypo);
-  var wantKeigo = !!(payload && payload.wantKeigo);
-  var wantReview = !!(payload && payload.wantReview);
-
-  if (!mail.trim()) {
-    return makeErr('本文が入力されていません。');
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>メール文章チェック</title>
+<style>
+  :root{
+    --paper:#FAF7F1;
+    --paper-dim:#F1ECE1;
+    --ink:#242A2E;
+    --ink-soft:#5B6268;
+    --line:#DCD3BF;
+    --hanko:#B23B3B;
+    --hanko-deep:#8E2C2C;
+    --amber:#B9822F;
+    --green:#3F7A5C;
   }
-  if (!wantTypo && !wantKeigo && !wantReview) {
-    return makeErr('チェック項目を1つ以上選んでください。');
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;padding:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:"Hiragino Sans","Yu Gothic","Noto Sans JP","Meiryo",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{
+    max-width:920px;
+    margin:0 auto;
+    padding:36px 24px 80px;
+  }
+  header{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    border-bottom:2px solid var(--ink);
+    padding-bottom:14px;
+    margin-bottom:28px;
+  }
+  header h1{
+    font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+    font-size:26px;
+    font-weight:600;
+    letter-spacing:.04em;
+    margin:0;
+  }
+  header .sub{
+    font-size:12px;
+    color:var(--ink-soft);
+    letter-spacing:.08em;
+  }
+  .board{
+    position:relative;
+    background:#fff;
+    border:1px solid var(--line);
+    box-shadow:0 1px 0 var(--line), 0 8px 24px -18px rgba(0,0,0,.4);
+  }
+  .paper-lines{
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent,
+      transparent 31px,
+      var(--paper-dim) 31px,
+      var(--paper-dim) 32px
+    );
+  }
+  textarea{
+    width:100%;
+    min-height:280px;
+    border:none;
+    outline:none;
+    resize:vertical;
+    padding:20px 24px;
+    font-size:15.5px;
+    line-height:32px;
+    font-family:"Hiragino Sans","Yu Gothic",sans-serif;
+    color:var(--ink);
+    background:transparent;
+  }
+  textarea::placeholder{color:#B7AF9E;}
+
+  .toolbar{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:14px 20px;
+    border-top:1px solid var(--line);
+    background:var(--paper-dim);
+  }
+  .toolbar .count{
+    font-size:12px;
+    color:var(--ink-soft);
+    letter-spacing:.03em;
+  }
+  .presets{
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+  }
+  .presets label{
+    font-size:12px;
+    color:var(--ink-soft);
+    display:flex;
+    align-items:center;
+    gap:5px;
+    cursor:pointer;
+    user-select:none;
+  }
+  .presets input{accent-color:var(--hanko);}
+
+  button.check-btn{
+    position:relative;
+    border:1px solid var(--ink);
+    background:var(--ink);
+    color:var(--paper);
+    font-size:14.5px;
+    letter-spacing:.12em;
+    padding:11px 26px;
+    cursor:pointer;
+    font-family:inherit;
+    transition:background .15s ease, transform .1s ease;
+  }
+  button.check-btn:hover{background:#3a4248;}
+  button.check-btn:active{transform:translateY(1px);}
+  button.check-btn:disabled{opacity:.5;cursor:default;}
+
+  .stage{
+    margin-top:22px;
+    display:none;
+  }
+  .stage.show{display:block;}
+
+  .stamp-row{
+    display:flex;
+    align-items:center;
+    gap:18px;
+    padding:20px 4px 26px;
+  }
+  .hanko{
+    width:74px;height:74px;
+    border-radius:6px;
+    border:3px solid var(--hanko);
+    color:var(--hanko);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+    font-size:15px;
+    font-weight:700;
+    letter-spacing:.06em;
+    line-height:1.15;
+    text-align:center;
+    transform:scale(2.4) rotate(-14deg);
+    opacity:0;
+    flex-shrink:0;
+  }
+  .hanko.stamp-anim{
+    animation: stampDown .38s cubic-bezier(.2,.9,.3,1.2) forwards;
+  }
+  .hanko.issue{
+    border-color:var(--amber);
+    color:var(--amber);
+  }
+  @keyframes stampDown{
+    0%{opacity:0; transform:scale(2.6) rotate(-14deg);}
+    55%{opacity:1; transform:scale(0.92) rotate(-9deg);}
+    75%{transform:scale(1.05) rotate(-11deg);}
+    100%{opacity:1; transform:scale(1) rotate(-10deg);}
+  }
+  .stamp-text b{
+    display:block;
+    font-size:15px;
+    letter-spacing:.02em;
+  }
+  .stamp-text span{
+    font-size:12.5px;
+    color:var(--ink-soft);
   }
 
-  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-  if (!apiKey) {
-    return makeErr('APIキーが設定されていません。管理者にご連絡ください。');
+  .section-title{
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+    font-size:14px;
+    letter-spacing:.1em;
+    color:var(--ink-soft);
+    display:flex;
+    align-items:center;
+    gap:10px;
+    margin:26px 0 10px;
+  }
+  .section-title::after{
+    content:"";
+    flex:1;
+    height:1px;
+    background:var(--line);
   }
 
-  var focusParts = [];
-  if (wantTypo) focusParts.push('誤字脱字・言葉の誤用・文法の誤り（typos）');
-  if (wantKeigo) focusParts.push('敬語の誤り・失礼な言い回し・ビジネスマナー上の問題（keigo）');
-  if (wantReview) focusParts.push('文面全体の分かりやすさ・構成・トーンに対するレビュー（overall_feedback）と、必要なら5段階評価（overall_score）');
+  .issue-list{
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+  }
+  .issue{
+    border-left:3px solid var(--amber);
+    background:var(--paper-dim);
+    padding:10px 14px;
+  }
+  .issue.keigo{border-left-color:var(--hanko);}
+  .issue .row{
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+    align-items:baseline;
+    font-size:14px;
+  }
+  .issue .before{
+    color:#8a2f2f;
+    text-decoration:line-through;
+    text-decoration-color:#c98f8f;
+  }
+  .issue .arrow{color:var(--ink-soft);}
+  .issue .after{
+    color:var(--green);
+    font-weight:600;
+  }
+  .issue .reason{
+    margin-top:4px;
+    font-size:12.5px;
+    color:var(--ink-soft);
+  }
+  .empty-note{
+    font-size:13px;
+    color:var(--ink-soft);
+    padding:6px 2px;
+  }
 
-  var prompt =
-    'あなたは日本語ビジネスメールの校正者です。次のメール本文を確認し、指定されたJSON形式のみで回答してください。\n\n' +
-    'チェックしてほしい観点: ' + focusParts.join(' / ') + '\n\n' +
-    '指摘すべき問題が無いチェック項目については、該当する配列を空配列 [] にしてください。' +
-    'ユーザーがチェックを希望していない観点については、その配列は空配列にしてください。' +
-    '"before"の引用は10〜20文字程度に収め、原文に実際に存在する文字列にしてください。' +
-    '返信メールやすでにやり取りが続いているスレッドの場合、既に相手に伝わっている自己紹介・名乗り・「お世話になっております」を新たに書き加えないでください。修正案は元の文章の言葉遣いと意図を尊重し、必要最小限の修正にとどめてください。' +
-    'revised_emailは、原文の段落構成をそのまま踏襲してください。原文で改行・空行のある箇所には、revised_emailの中でも必ず実際の改行文字(\\n)を入れ、すべてを1つの段落に詰め込まないでください。\n\n' +
-    '--- メール本文 ---\n' + mail;
+  .overall-box{
+    background:var(--paper-dim);
+    border:1px solid var(--line);
+    padding:16px 18px;
+    font-size:14px;
+    line-height:1.8;
+    white-space:pre-wrap;
+  }
 
-  var responseSchema = {
-    type: 'OBJECT',
-    properties: {
-      typos: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            before: { type: 'STRING' },
-            after: { type: 'STRING' },
-            reason: { type: 'STRING' }
-          },
-          required: ['before', 'after', 'reason']
-        }
-      },
-      keigo: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            before: { type: 'STRING' },
-            after: { type: 'STRING' },
-            reason: { type: 'STRING' }
-          },
-          required: ['before', 'after', 'reason']
-        }
-      },
-      overall_score: { type: 'INTEGER' },
-      overall_feedback: { type: 'STRING' },
-      revised_email: { type: 'STRING' }
-    },
-    required: ['typos', 'keigo', 'overall_score', 'overall_feedback', 'revised_email']
-  };
+  .revised-box{
+    border:1px solid var(--line);
+    background:#fff;
+    padding:18px 20px;
+    font-size:15px;
+    line-height:2;
+    white-space:pre-wrap;
+    position:relative;
+  }
+  .copy-btn{
+    position:absolute;
+    top:10px;right:10px;
+    font-size:11.5px;
+    border:1px solid var(--line);
+    background:var(--paper);
+    color:var(--ink-soft);
+    padding:5px 10px;
+    cursor:pointer;
+    letter-spacing:.05em;
+  }
+  .copy-btn:hover{border-color:var(--ink);color:var(--ink);}
 
-  var GEMINI_MODEL = 'gemini-3.6-flash'; // 2.5系は2026年10月に順次終了予定のため使用しない
+  .loading{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    padding:22px 4px;
+    color:var(--ink-soft);
+    font-size:13.5px;
+  }
+  .dot{
+    width:6px;height:6px;border-radius:50%;
+    background:var(--hanko);
+    animation:blink 1.1s infinite ease-in-out;
+  }
+  .dot:nth-child(2){animation-delay:.18s;}
+  .dot:nth-child(3){animation-delay:.36s;}
+  @keyframes blink{
+    0%,80%,100%{opacity:.2;}
+    40%{opacity:1;}
+  }
 
-  var requestPayload = JSON.stringify({
-    contents: [
-      { role: 'user', parts: [{ text: prompt }] }
-    ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      responseSchema: responseSchema,
-      maxOutputTokens: 4096 // revised_emailが長文でも途中で切れないよう余裕を持たせる
-    }
+  .error-box{
+    border:1px solid #c98f8f;
+    background:#FBF1F1;
+    color:#8a2f2f;
+    padding:14px 16px;
+    font-size:13.5px;
+  }
+
+  footer{
+    margin-top:34px;
+    font-size:11.5px;
+    color:#B7AF9E;
+    letter-spacing:.04em;
+    text-align:center;
+  }
+
+  @media (max-width:600px){
+    .wrap{padding:22px 14px 60px;}
+    header h1{font-size:21px;}
+    .toolbar{flex-direction:column;align-items:flex-start;gap:12px;}
+    button.check-btn{width:100%;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>メール文章チェック</h1>
+    <div class="sub">誤字脱字・敬語・文面レビュー</div>
+  </header>
+
+  <div class="board">
+    <div class="paper-lines">
+      <textarea id="mailInput" placeholder="ここにメール本文を貼り付けてください&#10;（宛名から署名まで、そのままで構いません）"></textarea>
+    </div>
+    <div class="toolbar">
+      <div class="presets">
+        <label><input type="checkbox" id="chkTypo" checked>誤字脱字・文法</label>
+        <label><input type="checkbox" id="chkKeigo" checked>敬語・マナー</label>
+        <label><input type="checkbox" id="chkReview" checked>全体レビュー</label>
+      </div>
+      <button class="check-btn" id="checkBtn">チェックする</button>
+    </div>
+  </div>
+
+  <div class="stage" id="loadingStage">
+    <div class="loading"><div class="dot"></div><div class="dot"></div><div class="dot"></div>&nbsp;確認しています…</div>
+  </div>
+
+  <div class="stage" id="errorStage">
+    <div class="error-box" id="errorBox"></div>
+  </div>
+
+  <div class="stage" id="resultStage">
+    <div class="stamp-row">
+      <div class="hanko" id="hankoEl">検印</div>
+      <div class="stamp-text">
+        <b id="stampHeadline">確認完了</b>
+        <span id="stampSub"></span>
+      </div>
+    </div>
+
+    <div id="typoSection">
+      <div class="section-title">誤字脱字・文法</div>
+      <div class="issue-list" id="typoList"></div>
+    </div>
+
+    <div id="keigoSection">
+      <div class="section-title">敬語・ビジネスマナー</div>
+      <div class="issue-list" id="keigoList"></div>
+    </div>
+
+    <div id="reviewSection">
+      <div class="section-title">全体レビュー</div>
+      <div class="overall-box" id="overallBox"></div>
+    </div>
+
+    <div id="revisedSection">
+      <div class="section-title">修正案</div>
+      <div class="revised-box" id="revisedBox">
+        <button class="copy-btn" id="copyBtn">コピー</button>
+        <div id="revisedText"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>入力内容は確認のためAIに送信されます。個人情報・機密情報の取り扱いにご注意ください。</footer>
+</div>
+
+<script>
+// ▼▼ 既存GASのWebアプリURL（デプロイ後のURL）に差し替えてください ▼▼
+const GAS_URL = "https://script.google.com/macros/s/AKfycbxgC4dWlIAfnta3K055q4ure9I5sqXL4m0-SEOTiCWTz9Evt3dCYhvoYTrACXMn-to/exec";
+// ▲▲ ここまで ▲▲
+
+const $ = (id) => document.getElementById(id);
+
+$('checkBtn').addEventListener('click', runCheck);
+
+$('copyBtn').addEventListener('click', () => {
+  const text = $('revisedText').innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    $('copyBtn').textContent = 'コピーしました';
+    setTimeout(() => $('copyBtn').textContent = 'コピー', 1500);
   });
+});
 
-  var options = {
-    method: 'post',
-    contentType: 'application/json',
-    headers: {
-      'x-goog-api-key': apiKey
-    },
-    payload: requestPayload,
-    muteHttpExceptions: true
-  };
-
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + GEMINI_MODEL + ':generateContent';
-
-  var response;
-  var code;
-  var bodyText;
-  var maxRetries = 2; // 429(レート制限)・503(混雑)のときだけ自動で数回リトライ
-
-  for (var attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      response = UrlFetchApp.fetch(url, options);
-    } catch (e) {
-      return makeErr('通信エラーが発生しました：' + e.message);
-    }
-    code = response.getResponseCode();
-    bodyText = response.getContentText();
-
-    if (code === 200) break;
-    if ((code === 429 || code === 503) && attempt < maxRetries) {
-      Utilities.sleep(1500 * (attempt + 1)); // 少し待って再試行
-      continue;
-    }
-    break;
-  }
-
-  if (code !== 200) {
-    Logger.log('Gemini API error: ' + code + ' ' + bodyText);
-    var friendly = 'AI呼び出しでエラーが発生しました（コード: ' + code + '）';
-    if (code === 429) {
-      friendly = 'AIの利用制限（レート制限）に達しました。少し時間を置いて再度お試しください。頻発する場合はAPIキーの請求プランをご確認ください。';
-    } else if (code === 503) {
-      friendly = 'AIサービスが混雑しています。少し時間を置いて再度お試しください。';
-    } else if (code === 400) {
-      friendly = 'リクエスト内容に問題があります。文面を短くして再度お試しください。';
-    }
-    return makeErr(friendly);
-  }
-
-  var data = JSON.parse(bodyText);
-  var candidate = data.candidates && data.candidates[0];
-  var partsArr = candidate && candidate.content && candidate.content.parts;
-  var text = partsArr && partsArr[0] && partsArr[0].text;
-
-  if (!text) {
-    return makeErr('AIからの応答を取得できませんでした。');
-  }
-
-  var parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    return makeErr('応答の解析に失敗しました。もう一度お試しください。');
-  }
-
-  return makeRes(parsed);
+function esc(s){
+  return (s || '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
 }
+
+async function runCheck(){
+  const mail = $('mailInput').value.trim();
+  const wantTypo = $('chkTypo').checked;
+  const wantKeigo = $('chkKeigo').checked;
+  const wantReview = $('chkReview').checked;
+
+  $('errorStage').classList.remove('show');
+  $('resultStage').classList.remove('show');
+
+  if(!mail){
+    $('errorBox').textContent = '本文が入力されていません。';
+    $('errorStage').classList.add('show');
+    return;
+  }
+  if(!wantTypo && !wantKeigo && !wantReview){
+    $('errorBox').textContent = 'チェック項目を1つ以上選んでください。';
+    $('errorStage').classList.add('show');
+    return;
+  }
+
+  $('checkBtn').disabled = true;
+  $('loadingStage').classList.add('show');
+
+  try{
+    const response = await fetch(GAS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" }, // CORSプリフライト回避のためtext/plainで送信
+      body: JSON.stringify({
+        action: "mailCheck",
+        mail: mail,
+        wantTypo: wantTypo,
+        wantKeigo: wantKeigo,
+        wantReview: wantReview
+      })
+    });
+
+    const raw = await response.json();
+    if(raw.status !== 'success'){
+      throw new Error(typeof raw.data === 'string' ? raw.data : 'チェックに失敗しました。');
+    }
+
+    renderResult(raw.data, {wantTypo, wantKeigo, wantReview});
+
+  }catch(err){
+    console.error(err);
+    $('errorBox').textContent = err.message && err.message !== 'Failed to fetch'
+      ? err.message
+      : 'チェック中にエラーが発生しました。時間を置いて再度お試しください。';
+    $('errorStage').classList.add('show');
+  }finally{
+    $('checkBtn').disabled = false;
+    $('loadingStage').classList.remove('show');
+  }
+}
+
+function renderIssueList(container, items, cls){
+  container.innerHTML = '';
+  if(!items || items.length === 0){
+    const div = document.createElement('div');
+    div.className = 'empty-note';
+    div.textContent = '指摘事項はありませんでした。';
+    container.appendChild(div);
+    return;
+  }
+  items.forEach(item => {
+    const div = document.createElement('div');
+    div.className = 'issue' + (cls ? ' ' + cls : '');
+    div.innerHTML = `
+      <div class="row">
+        <span class="before">${esc(item.before)}</span>
+        <span class="arrow">→</span>
+        <span class="after">${esc(item.after)}</span>
+      </div>
+      <div class="reason">${esc(item.reason || '')}</div>
+    `;
+    container.appendChild(div);
+  });
+}
+
+function renderResult(parsed, opts){
+  $('typoSection').style.display = opts.wantTypo ? '' : 'none';
+  $('keigoSection').style.display = opts.wantKeigo ? '' : 'none';
+  $('reviewSection').style.display = opts.wantReview ? '' : 'none';
+
+  if(opts.wantTypo) renderIssueList($('typoList'), parsed.typos, '');
+  if(opts.wantKeigo) renderIssueList($('keigoList'), parsed.keigo, 'keigo');
+
+  if(opts.wantReview){
+    let overallText = parsed.overall_feedback || '';
+    if(parsed.overall_score){
+      overallText = `評価：${parsed.overall_score} / 5\n\n` + overallText;
+    }
+    $('overallBox').textContent = overallText;
+  }
+
+  $('revisedText').textContent = (parsed.revised_email || '').replace(/\\n/g, '\n');
+
+  const totalIssues = (parsed.typos ? parsed.typos.length : 0) + (parsed.keigo ? parsed.keigo.length : 0);
+  const hanko = $('hankoEl');
+  hanko.classList.remove('stamp-anim','issue');
+  void hanko.offsetWidth;
+  if(totalIssues === 0){
+    hanko.textContent = '検印';
+    hanko.classList.remove('issue');
+    $('stampHeadline').textContent = '問題なし';
+    $('stampSub').textContent = 'このまま送信できます。';
+  } else {
+    hanko.textContent = totalIssues + '件';
+    hanko.classList.add('issue');
+    $('stampHeadline').textContent = totalIssues + '件の指摘があります';
+    $('stampSub').textContent = '下の内容をご確認のうえ、修正案をご利用ください。';
+  }
+  requestAnimationFrame(() => hanko.classList.add('stamp-anim'));
+
+  $('resultStage').classList.add('show');
+}
+</script>
+</body>
+</html>
